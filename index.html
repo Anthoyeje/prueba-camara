@@ -3,161 +3,85 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>IA FACE DETECTOR PRO</title>
-    
-    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils"></script>
-
+    <title>Detector de Movimiento Ocular</title>
     <style>
-        body { margin: 0; background: #000; color: #0f0; font-family: 'Courier New', monospace; overflow: hidden; }
+        body { margin: 0; background: #000; color: #0f0; font-family: monospace; overflow: hidden; text-align: center; }
         #container { position: relative; width: 100vw; height: 100vh; }
-        
-        video { transform: scaleX(-1); width: 100%; height: 100%; object-fit: cover; }
-        canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); z-index: 5; }
-
-        .hud { 
-            position: absolute; top: 10px; left: 10px; z-index: 10; 
-            background: rgba(0,20,0,0.8); padding: 15px; border: 2px solid #0f0; 
-            border-radius: 5px; min-width: 200px;
-        }
-
-        #big-msg {
-            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
-            font-size: 2.5rem; font-weight: bold; text-align: center;
-            text-shadow: 2px 2px #000; pointer-events: none; z-index: 15;
-        }
-
-        #btn-start {
-            position: absolute; bottom: 40px; left: 50%; transform: translateX(-50%);
-            z-index: 100; padding: 20px 40px; background: #0f0; color: #000;
-            border: none; font-weight: bold; font-size: 1.2rem; border-radius: 50px;
-            cursor: pointer; box-shadow: 0 0 20px #0f0;
-        }
-
-        .error-log { color: #ff004c; font-size: 10px; margin-top: 5px; }
+        video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+        canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; transform: scaleX(-1); opacity: 0.5; }
+        .ui { position: absolute; top: 20px; left: 50%; transform: translateX(-50%); z-index: 10; background: rgba(0,0,0,0.8); padding: 20px; border: 2px solid #0f0; width: 80%; }
+        #blink-count { font-size: 60px; color: white; }
+        .guide { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 250px; height: 120px; border: 4px solid #f0f; border-radius: 20px; box-shadow: 0 0 20px #f0f; pointer-events: none; }
     </style>
 </head>
 <body>
 
-    <div class="hud">
-        STATUS: <span id="status">INICIALIZANDO...</span><br>
-        ROSTRO: <span id="detect-status">Buscando...</span><br>
-        PARPADEOS: <span id="blink-count" style="font-size: 25px; color: #fff;">0</span>
-        <div id="debug-error" class="error-log"></div>
+    <div class="ui">
+        <span id="msg">SITÚA TUS OJOS EN EL RECUADRO</span><br>
+        PARPADEOS: <div id="blink-count">0</div>
+        <button id="btn" style="padding:15px; background:#0f0; border:none; font-weight:bold; margin-top:10px;">INICIAR CÁMARA</button>
     </div>
 
-    <div id="big-msg">TOCA EL BOTÓN</div>
-
-    <button id="btn-start">ENCENDER SISTEMA</button>
-
     <div id="container">
-        <video id="input_video" playsinline></video>
-        <canvas id="output_canvas"></canvas>
+        <video id="video" playsinline muted></video>
+        <canvas id="canvas"></canvas>
+        <div class="guide"></div>
     </div>
 
     <script>
-        const videoElement = document.getElementById('input_video');
-        const canvasElement = document.getElementById('output_canvas');
-        const canvasCtx = canvasElement.getContext('2d');
-        const status = document.getElementById('status');
-        const detectStatus = document.getElementById('detect-status');
-        const bigMsg = document.getElementById('big-msg');
+        const video = document.getElementById('video');
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d', {willReadFrequently: true});
         const blinkDisplay = document.getElementById('blink-count');
-        const errorLog = document.getElementById('debug-error');
+        const msg = document.getElementById('msg');
 
         let blinkCounter = 0;
-        let eyesClosed = false;
+        let prevFrame = null;
+        let isBlinking = false;
 
-        // Función que dibuja y procesa resultados
-        function onResults(results) {
-            canvasCtx.save();
-            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
-            
-            if (results.multiFaceLandmarks && results.multiFaceLandmarks.length > 0) {
-                bigMsg.innerText = ""; // Limpiar mensaje si detecta
-                detectStatus.innerText = "ONLINE ✅";
-                detectStatus.style.color = "#0f0";
-
-                const landmarks = results.multiFaceLandmarks[0];
-
-                // Dibujar puntos del rostro (Súper visible)
-                drawConnectors(canvasCtx, landmarks, FACEMESH_TESSELATION, {color: '#00FF00', lineWidth: 1});
-                
-                // Lógica de parpadeo usando puntos específicos de MediaPipe
-                // 159 es arriba del ojo, 145 abajo
-                const top = landmarks[159];
-                const bottom = landmarks[145];
-                const dist = Math.sqrt(Math.pow(top.x - bottom.x, 2) + Math.pow(top.y - bottom.y, 2));
-
-                if (dist < 0.015) { // Umbral de parpadeo
-                    if (!eyesClosed) {
-                        eyesClosed = true;
-                        blinkCounter++;
-                        blinkDisplay.innerText = blinkCounter;
-                        bigMsg.innerText = "¡PARPADEO!";
-                        bigMsg.style.color = "yellow";
-                    }
-                } else {
-                    eyesClosed = false;
-                    if (bigMsg.innerText === "¡PARPADEO!") bigMsg.innerText = "";
-                }
-            } else {
-                detectStatus.innerText = "NO DETECTADO ❌";
-                detectStatus.style.color = "red";
-                bigMsg.innerText = "PÓNGASE FRENTE A LA CÁMARA";
-                bigMsg.style.color = "white";
-            }
-            canvasCtx.restore();
-        }
-
-        // Configurar el modelo de Google
-        const faceMesh = new FaceMesh({locateFile: (file) => {
-            return `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`;
-        }});
-
-        faceMesh.setOptions({
-            maxNumFaces: 1,
-            refineLandmarks: true, // Esto activa la detección de ojos precisa
-            minDetectionConfidence: 0.6,
-            minTrackingConfidence: 0.6
-        });
-
-        faceMesh.onResults(onResults);
-
-        // Iniciar Cámara
-        document.getElementById('btn-start').onclick = async () => {
-            document.getElementById('btn-start').style.display = 'none';
-            status.innerText = "ARRANCANDO CÁMARA...";
-            
+        document.getElementById('btn').onclick = async () => {
+            document.getElementById('btn').style.display = 'none';
             try {
-                const camera = new Camera(videoElement, {
-                    onFrame: async () => {
-                        await faceMesh.send({image: videoElement});
-                    },
-                    width: 640,
-                    height: 480
-                });
-                
-                await camera.start();
-                status.innerText = "SISTEMA OK ✅";
-                bigMsg.innerText = "ESPERANDO ROSTRO...";
-
-                // Ajustar resolución del canvas
-                canvasElement.width = videoElement.videoWidth || window.innerWidth;
-                canvasElement.height = videoElement.videoHeight || window.innerHeight;
-            } catch (e) {
-                status.innerText = "ERROR CRÍTICO";
-                errorLog.innerText = e.toString();
-                alert("Error: " + e.message);
-            }
+                const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" } });
+                video.srcObject = stream;
+                video.play();
+                requestAnimationFrame(process);
+            } catch (e) { alert("Error: " + e.message); }
         };
 
-        // Auto-ajuste de pantalla
-        window.addEventListener('resize', () => {
-            canvasElement.width = window.innerWidth;
-            canvasElement.height = window.innerHeight;
-        });
+        function process() {
+            if (video.videoWidth > 0) {
+                canvas.width = 160; // Baja resolución para que el cel no se trabe
+                canvas.height = 120;
+                
+                ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+                const currentFrame = ctx.getImageData(60, 40, 40, 40); // Solo analiza el centro (ojos)
+                
+                if (prevFrame) {
+                    let diff = 0;
+                    for (let i = 0; i < currentFrame.data.length; i += 4) {
+                        // Comparamos brillo de píxeles entre este frame y el anterior
+                        const r = Math.abs(currentFrame.data[i] - prevFrame.data[i]);
+                        const g = Math.abs(currentFrame.data[i+1] - prevFrame.data[i+1]);
+                        const b = Math.abs(currentFrame.data[i+2] - prevFrame.data[i+2]);
+                        diff += (r + g + b) / 3;
+                    }
+
+                    // Sensibilidad: Si el cambio es brusco (parpadeo)
+                    if (diff > 25000) { 
+                        if (!isBlinking) {
+                            blinkCounter++;
+                            blinkDisplay.innerText = Math.floor(blinkCounter / 2);
+                            isBlinking = true;
+                            msg.innerText = "¡MOVIMIENTO DETECTADO!";
+                            setTimeout(() => { isBlinking = false; msg.innerText = "SITÚA TUS OJOS"; }, 300);
+                        }
+                    }
+                }
+                prevFrame = currentFrame;
+            }
+            requestAnimationFrame(process);
+        }
     </script>
 </body>
 </html>
